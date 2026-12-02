@@ -20,3 +20,54 @@ test('closure labels are escaped, and an ordinary date has neither band nor clos
 test('month view remains marked closed and company assignment blocking still applies',()=>{
  const u=ui(false);u.monthCursor=day('2026-11-01');const w=new JSDOM(OpsUI.prototype.monthGrid.call(u)).window;try{assert.equal(w.document.querySelectorAll('.monthCell.opusClosed').length,4);assert.match(w.document.querySelector('.monthCell.opusClosed').textContent,/Fermeture/);assert.deepEqual(blockedAssignments(u.data,'2026-11-25'),['Entreprise fermée : Congés de l’entreprise']);}finally{w.close();}
 });
+
+test('day, week, month and day details identify public holidays for every role without altering appointments',()=>{
+ for(const admin of [true,false]){
+  const u=ui(admin);
+  u.monthCursor=day('2026-11-01');
+  u.data.interventions=[];
+  u.data.events.push({id:'job',kind:'intervention',title:'Dépannage',start:'2026-11-11T09:00:00',end:'2026-11-11T10:00:00',teamIds:[]});
+  const before=structuredClone(u.data);
+  for(const days of [[day('2026-11-11')],[day('2026-11-10'),day('2026-11-11'),day('2026-11-12')]]){
+   const fragment=JSDOM.fragment(hourWeek(u,days));
+   assert.match(fragment.querySelector('[data-day-status="holiday"]').textContent,/Férié.*Armistice/);
+   assert.equal(fragment.querySelector('.calendarClosureStamp').textContent,'FÉRIÉ');
+   assert.ok(fragment.querySelector('[data-event="job"]'));
+   assert.equal(fragment.querySelectorAll('.calendarClosureBand').length,1);
+   if(admin)assert.equal(fragment.querySelector('[data-closure-date]').parentNode.firstElementChild.dataset.slotTime,'07:00');
+  }
+  const month=JSDOM.fragment(OpsUI.prototype.monthGrid.call(u));
+  assert.match(month.querySelector('[data-calendar-date="2026-11-01"] [data-day-status="holiday"]').textContent,/Toussaint/);
+  const cell=month.querySelector('[data-calendar-date="2026-11-11"]');
+  assert.match(cell.querySelector('[data-day-status="holiday"]').textContent,/Armistice/);
+  assert.ok(cell.querySelector('[data-event="job"]'));
+  assert.match(OpsUI.prototype.hourNotice.call(u,'2026-11-11'),/Armistice/);
+  assert.deepEqual(u.data,before);
+ }
+});
+test('a closure overlapping a public holiday keeps both reasons and a single calendar band',()=>{
+ const u=ui(false);
+ u.data.closures=[{label:'Pont de novembre',start:'2026-11-10',end:'2026-11-12'}];
+ const fragment=JSDOM.fragment(hourWeek(u,[day('2026-11-11')]));
+ assert.equal(fragment.querySelectorAll('.calendarClosureBand').length,1);
+ assert.match(fragment.querySelector('[data-day-status="holiday"]').textContent,/Armistice/);
+ assert.match(fragment.querySelector('[data-day-status="closure"]').textContent,/Pont de novembre/);
+ assert.match(fragment.querySelector('.calendarClosureBand').getAttribute('aria-label'),/Armistice.*Pont de novembre/);
+});
+
+test('the planning form marks the selected holiday before choosing a team and updates when the date changes',async()=>{
+ const dom=new JSDOM('<div id="modal"></div>'),previous=globalThis.document;
+ globalThis.document=dom.window.document;
+ try{
+  const u=Object.create(OpsUI.prototype);
+  u.c={isAdmin:()=>true,getCatalog:()=>({projects:[]}),modal:(_title,html)=>{document.querySelector('#modal').innerHTML=html;}};
+  u.data={interventions:[],visits:[],events:[],people:[],closures};
+  await u.planEvent(null,{date:'2026-11-11',start:'08:00'});
+  const notice=document.querySelector('#eventDate + .calendarDateNotice'),input=document.querySelector('#eventDate');
+  assert.match(notice.textContent,/Armistice/);
+  input.value='2026-11-25';input.dispatchEvent(new dom.window.Event('change'));
+  assert.match(notice.textContent,/Fermeture.*Congés/);
+  input.value='2026-11-12';input.dispatchEvent(new dom.window.Event('input'));
+  assert.equal(notice.textContent,'');
+ }finally{globalThis.document=previous;dom.window.close();}
+});

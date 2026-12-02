@@ -99,6 +99,8 @@
 #psBody th{background:#eaf2f8}#psBody th:first-child{width:28%}#psBody th:nth-child(2){width:8%}#psBody th:nth-child(3){width:17%}#psBody th:nth-child(4){width:14%}#psBody th:nth-child(5){width:27%}#psBody th:last-child{width:6%}
 #psBody td small{overflow-wrap:anywhere;max-width:none!important;color:var(--muted)}
 #psBody input,#psBody select,#psBody textarea,#psBody button{font-size:13px;min-height:36px;padding:7px}
+#psBody .psDayNotice{display:block;color:#a01c28}
+#psBody .psDayDetail,#psBody .psDayReview{display:block}#psBody .psDayReview{color:#804411}
 #psBody textarea{width:100%;min-height:60px}#psBody [data-standard]{display:block;margin-top:5px;width:100%;white-space:normal}
 #psBody .psFooter{position:sticky;bottom:0;background:#fff;border-top:2px solid var(--line);padding:12px 0;z-index:2}
 #psBody .psFooter p{margin:0 0 6px}#psBody .psFooter .actionRow{margin:6px 0 0}

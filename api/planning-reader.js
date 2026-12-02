@@ -1,5 +1,5 @@
 import {createHash,timingSafeEqual} from 'node:crypto';
-import {readerPlanning} from '../lib/planning-reader.js';
+import {readerDayNotices,readerPlanning} from '../lib/planning-reader.js';
 const digest=s=>createHash('sha256').update(s).digest();
 export function createHandler({env=process.env,fetcher=fetch,now=()=>new Date()}={}){
  return async(req,res)=>{
@@ -19,13 +19,15 @@ export function createHandler({env=process.env,fetcher=fetch,now=()=>new Date()}
    if(!r.ok)throw Error('token');const token=(await r.json()).access_token;if(!token)throw Error('token');
    async function read(name){
     const meta=await fetcher(`https://graph.microsoft.com/v1.0/drives/${encodeURIComponent(env.PLANNING_DRIVE_ID)}/root:/_OPUS_SYSTEM/${name}.json`,{headers:{Authorization:'Bearer '+token},signal:AbortSignal.timeout(10000)});
+    if(meta.status===404&&name==='closures')return [];
     if(!meta.ok)throw Error('file');const item=await meta.json(),url=new URL(item['@microsoft.graph.downloadUrl']);
     if(url.protocol!=='https:'||!url.hostname.endsWith('.sharepoint.com')||Number(item.size)>5000000)throw Error('file');
     const data=await fetcher(url.href,{credentials:'omit',redirect:'error',signal:AbortSignal.timeout(10000)});if(!data.ok)throw Error('file');
     const text=await data.text();if(text.length>5000000)throw Error('file');const json=JSON.parse(text);if(!Array.isArray(json))throw Error('file');return json;
    }
-   const [events,people]=await Promise.all([read('events'),read('people')]);
-   return res.status(200).json({checkedAt:now().toISOString(),from,to,events:readerPlanning(events,people,from,to)});
+   const [events,people,closures]=await Promise.all([read('events'),read('people'),read('closures').catch(()=>null)]);
+   return res.status(200).json({checkedAt:now().toISOString(),from,to,events:readerPlanning(events,people,from,to),
+    dayNotices:readerDayNotices(closures||[],from,to),closuresAvailable:closures!==null});
   }catch{return reply(502,'Planning indisponible. Réessayez ou contactez le bureau.');}
  };
 }
