@@ -17,7 +17,7 @@ body.calendarScreen #mainNav button{min-width:0;padding:6px 10px;font-size:12px;
 #calendarPage .hourGrid{--calendar-height:clamp(280px,48dvh,620px);--minute:calc(var(--calendar-height) / var(--span));min-width:0;width:100%;grid-template-columns:38px repeat(var(--days,5),minmax(0,1fr))}
 #calendarPage .hourDay{min-width:0;background:repeating-linear-gradient(to bottom,transparent 0,transparent calc(60 * var(--minute) - 1px),#d8e3ec calc(60 * var(--minute) - 1px),#d8e3ec calc(60 * var(--minute)))}
 #calendarPage .hourHead{min-width:0;padding:6px 2px;font-size:11px;overflow-wrap:anywhere}
-#calendarPage .hourHead .opusClosure,#calendarPage .hourHead .absenceBadge{font-size:9px}
+#calendarPage .hourHead .opusClosure,#calendarPage .hourHead .absenceBadge,#calendarPage .hourHead .opusAbsent{font-size:9px}
 #calendarPage .hourAxis span{font-size:10px;right:3px;transform:translateY(-45%)}
 #calendarPage .hourSlot{height:calc(60 * var(--minute));display:block}
 #calendarPage .hourSlot:nth-child(even){display:none}
