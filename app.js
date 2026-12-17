@@ -16,16 +16,16 @@ import {layoutDocumentViewer} from './lib/document-viewer-layout.js';
 import {showProjectScreen} from './lib/project-navigation.js';
 import {verifyPlannedProject} from './lib/planning-confirmation.js';
 import {displayDocumentCounts} from './lib/document-counts.js';
-import {autoFillCoordinates} from './lib/project-autofill.js';
+import {autoFillCoordinates,inSheetFolder,sheetDocument} from './lib/project-autofill.js';
 import {mountProjectCompletion,mountReviewInterventions,reviewCases} from './lib/completion-workflow.js';
 import {mountCompleteProject,ensureCompletionClock} from './lib/project-lifecycle.js';
-import {importSheet} from './lib/chantier-sheet.js';
+import {importSheet,newProject,formFields,readFields,projectDetails} from './lib/sheet-editor.js';
 import {progress,progressPanel,targetStage} from './lib/project-progress.js';
 import {loadOrders,renderOrders} from './lib/project-orders.js';
 import {Graph,Journal,LocalStore,CATEGORIES,uid,norm,safeName,sha,blobData,CloudError,revisionHeads,parseRevision} from './lib/cloud.js?v=3.6.0';
 import {INSERM_1261_PROJECT_ID,INSERM_1261_SITES,preparerAttestation1261} from './lib/inserm-baes-1261.js';
 const $=id=>document.getElementById(id),esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const APP_VERSION='3.6.18';
+const APP_VERSION='3.6.19';
 const clone=x=>structuredClone(x),TODAY=()=>new Date().toLocaleDateString('en-CA'),DEMO=new URLSearchParams(location.search).get('demo')==='1';
 // When a local copy exists, a weak connection must not block field work for
 // the full Graph timeout. A timed-out read is ignored; it never writes locally.
@@ -49,7 +49,7 @@ function err(e){if(e?.code==='auth_interaction_blocked'||e?.errorCode==='interac
 function modal(title,html){if(opsUI?.activeReportRecovery?.form?.isConnected){void opsUI.activeReportRecovery.flush(true).catch(err);}if(modalCleanup){modalCleanup();modalCleanup=null;}$('modalTitle').textContent=title;$('modalBody').innerHTML=html;if(!$('modal').open)$('modal').showModal();}
 $('modalClose').onclick=()=>$('modal').close();
 $('modal').addEventListener('submit',e=>{
- if(!(opsUI?.cacheMode||opsUI?.needsRefresh)||e.target.classList.contains('localReportForm')||e.target.dataset.recordEdit==='1'||['appointmentOnly','appointmentReplan','freeEventForm'].includes(e.target.id))return;
+ if(!(opsUI?.cacheMode||opsUI?.needsRefresh)||e.target.classList.contains('localReportForm')||e.target.dataset.recordEdit==='1'||['appointmentOnly','appointmentReplan','freeEventForm','sheetForm','newForm'].includes(e.target.id))return;
  e.preventDefault();e.stopImmediatePropagation();
  const recovery=opsUI?.activeReportRecovery;
  if(recovery?.form===e.target&&recovery.form.isConnected)void recovery.flush(true).then(()=>toast('Brouillon du rapport conservé sur cet appareil · non envoyé au bureau.')).catch(err);
@@ -64,9 +64,6 @@ function setRoute(projectId='',tabName='overview',attestationId=''){const u=new 
 async function restoreRoute(){const r=routeState();if(!r.projectId)return;const p=catalog.projects.find(x=>x.id===r.projectId);if(!p){setRoute();return;}await openProject(r.projectId);if(['overview','documents','orders','attestations','tasks'].includes(r.tab)&&r.tab!=='overview')await setTab(r.tab);if(r.attestationId&&r.tab==='attestations'&&attRecords.some(a=>a.id===r.attestationId))await openAttestation(r.attestationId);}
 const catLabel=c=>CATEGORIES.find(([n])=>n===c)?.[1]||'À classer';
 const metaDefaults=project=>({name:project.name,client:'',adresse:'',devis:(project.name.match(/(?:^|\D)(\d{6})(?!\d)/)||[])[1]||'',chantier:'',contact:'',telephone:'',email:'',responsable:'',notes:'',tasks:[],observations:[],contactVerified:false});
-const fields=[['name','Nom du chantier'],['client','Client / raison sociale'],['devis','Numéro du devis'],['adresse','Adresse du chantier'],['chantier','Nature des travaux'],['contact','Contact sur place'],['telephone','Téléphone'],['email','Adresse e-mail'],['responsable','Responsable OPUS'],['controleur','Organisme de contrôle'],['rapportRef','Référence du rapport'],['notes','Consignes générales']];
-function formFields(data,list=fields){return list.map(([k,l])=>`<div class="${k==='notes'?'wide':''}"><label for="f-${k}">${esc(l)}</label>${k==='notes'?`<textarea id="f-${k}">${esc(data[k]||'')}</textarea>`:`<input id="f-${k}" value="${esc(data[k]||'')}" ${k==='email'?'type="email" inputmode="email"':''}>`}</div>`).join('');}
-function readFields(data,list=fields){const result=clone(data);for(const[k]of list)result[k]=$('f-'+k).value.trim();return result;}
 async function authInit(){
  if(!config.clientId)return;
  if(!authInitTask)authInitTask=authInitNow().catch(error=>{authInitTask=null;throw error;});
@@ -443,7 +440,7 @@ async function openProject(id){
  meta=r.data||metaDefaults(p);metaParents=r.heads.map(h=>h.revision);metaConflict=r.heads.length>1;
  const draft=await store.get(draftKey(p.id,'fiche',null));if(draft){meta=draft.payload;metaParents=draft.parents;}
  if(remoteLoaded&&isAdmin()&&!metaConflict&&!draft){
-  try{const next=await autoFillCoordinates(g,p,clone(meta));if(selected?.id!==p.id)return;if(next){await queueSave(p.id,'fiche',null,next,metaParents);meta=next;toast('Client et adresse repris de la feuille de chantier. Vérifiez les coordonnées dans la fiche.');}}
+  try{const next=await autoFillCoordinates(g,p,clone(meta));if(selected?.id!==p.id)return;if(next){await queueSave(p.id,'fiche',null,next,metaParents);meta=next;toast('Fiche préremplie. Utilisez « Reprendre la feuille PDF » pour vérifier les travaux et enregistrer le client.');}}
   catch(e){toast('Coordonnées non reprises automatiquement : '+e.message+' Utilisez « Reprendre la feuille PDF ».');}
  }
  $('projectTitle').textContent=meta.name||p.name;$('projectAddress').textContent=meta.adresse||'Adresse à compléter une seule fois dans la fiche';$('projectCategory').textContent=catLabel(p.category).toUpperCase();
@@ -455,20 +452,47 @@ async function openProject(id){
 async function setTab(name){tab=name;if(selected)setRoute(selected.id,name);document.querySelectorAll('[data-tab]').forEach(b=>b.classList.toggle('selected',b.dataset.tab===name));$('tabContent').innerHTML='<div class="panel muted">Chargement…</div>';if(name==='reports'){const count=opsUI.data.interventions.filter(x=>x.projectId===selected.id).length;$('tabContent').innerHTML='<section class="panel"><h2>Rapports du chantier ('+count+')</h2><button type="button" id="listReports">Mes comptes rendus et PDF</button></section>';$('listReports').onclick=()=>opsUI.openProjectReports(selected,meta);await opsUI.openProjectReports(selected,meta);}if(name==='overview')overview();if(name==='documents')await documents();if(name==='orders')await orders();if(name==='attestations')await attestations();if(name==='tasks')tasks();if(opsUI){let b=$('projectFieldReport');if(!b){b=document.createElement('button');b.id='projectFieldReport';b.textContent='Créer / consulter un compte rendu — journée, intervention, fin de chantier';$('tabContent').before(b);}b.hidden=false;b.onclick=()=>opsUI.openProjectReports(selected,meta);}}
 document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>setTab(b.dataset.tab).catch(err));
 function overview(){
- $('tabContent').innerHTML=`<div class="grid2"><section class="panel"><div class="panelHead"><h2>Les informations du chantier</h2>${isAdmin()?'<button id="importChantierSheet" class="secondary">Reprendre la feuille PDF</button>':''}<button id="editMetaInline" class="secondary">Modifier</button></div><p class="muted">Reprenez la feuille PDF sans prix pour compléter les informations et les travaux, puis validez l’aperçu.</p>${fields.filter(([k])=>!['name','notes'].includes(k)).map(([k,l])=>`<div class="detailField"><strong>${l}</strong><span>${esc(meta[k]||'Non renseigné')}</span></div>`).join('')}</section><div><section class="panel"><h2>Consignes pour l’équipe</h2><p style="white-space:pre-wrap">${esc(meta.notes||'Aucune consigne particulière renseignée.')}</p><button id="overviewDocs">Documents →</button></section><section class="panel"><h2>Attestations du chantier</h2><p class="muted">Tous les contrôles sont disponibles. Le technicien choisit uniquement ceux nécessaires aux travaux réalisés.</p><button id="overviewAtt">Ouvrir les attestations →</button></section><section class="panel"><h2>Classement</h2><p>Le classement suit les commandes, le planning et la validation de fin de chantier.</p>${isAdmin()&&selected.category==='04'?'<button id="archiveProject">Archiver le dossier clôturé</button>':''}</section></div></div>`;
+ $('tabContent').innerHTML=`<div class="grid2"><section class="panel"><div class="panelHead"><h2>Les informations du chantier</h2>${isAdmin()?'<button id="importChantierSheet" class="secondary">Reprendre la feuille PDF</button>':''}<button id="editMetaInline" class="secondary">Modifier</button></div>${isAdmin()?'<p class="muted">Reprenez la feuille sans prix pour compléter les travaux et la fiche client.</p>':''}${projectDetails(meta)}</section><div><section class="panel"><h2>Consignes pour l’équipe</h2><p style="white-space:pre-wrap">${esc(meta.notes||'Aucune consigne particulière renseignée.')}</p><button id="overviewDocs">Documents →</button></section><section class="panel"><h2>Attestations du chantier</h2><p class="muted">Tous les contrôles sont disponibles. Le technicien choisit uniquement ceux nécessaires aux travaux réalisés.</p><button id="overviewAtt">Ouvrir les attestations →</button></section><section class="panel"><h2>Classement</h2><p>Le classement suit les commandes, le planning et la validation de fin de chantier.</p>${isAdmin()&&selected.category==='04'?'<button id="archiveProject">Archiver le dossier clôturé</button>':''}</section></div></div>`;
  bind('importChantierSheet',importCurrentSheet);bind('editMetaInline',editMeta);bind('overviewDocs',()=>setTab('documents'));bind('overviewAtt',()=>setTab('attestations'));bind('archiveProject',async()=>{if(!isAdmin()||selected.category!=='04')throw Error('Seul l’administrateur peut archiver un chantier terminé.');if(!confirm('Archiver ce dossier clôturé ?'))return;await moveProgressStage(selected,'99');await refresh();await openProject(selected.id);});
  const panel=document.createElement('section');panel.className='panel';$('tabContent').prepend(panel);if(opsUI)progressPanel(opsUI,selected,panel,async()=>{await syncProjectStages();await openProject(selected.id);});
 }
 bind('editProject',editMeta);
-async function importCurrentSheet(){if(!isAdmin())throw Error('Import réservé à l’administrateur.');const p=selected;await importSheet({g,project:p,meta:clone(meta),isAdmin,modal,save:async next=>{if(selected?.id!==p.id)throw Error('Rouvrez le chantier concerné.');await queueSave(p.id,'fiche',null,next,metaParents);meta=next;},done:async()=>{$('modal').close();await openProject(p.id);toast('Reprise conservée. Vérifiez les envois en attente pour la confirmation Microsoft 365.');}});}
+function sheetContext(project=null){
+ const account=user.id,initial=project?meta:null;
+ return {g,project,meta:clone(initial),ui:opsUI,modal,categories:catalog.categories,userName:user.displayName,
+  guard(){
+   if(!isAdmin()||user.id!==account)throw Error('Import réservé à l’administrateur connecté.');
+   if(project&&(selected?.id!==project.id||metaConflict||initial!==meta))throw Error('La fiche a changé. Rouvrez ce chantier avant de reprendre la feuille.');
+  },
+  async prepare(){
+   if(navigator.onLine===false&&!DEMO)throw Error('Connexion nécessaire. Réessayez sans fermer cette fenêtre.');
+   await prepareAppointmentWrite();
+   if(opsUI.cacheMode||opsUI.dataLoadError||g.readOnlyCache)throw Error('La base clients n’est pas à jour. Réessayez dans un instant.');
+  },
+  async save(target,next){
+   await queueSave(target.id,'fiche',null,next,project?metaParents:[]);
+   if(project&&selected?.id===target.id)meta=next;
+  },
+  async done(target,active){
+   if(active)$('modal').close();
+   try{
+    if(!project){await flush();await refresh();}
+    if(active)await openProject(target.id);
+   }catch(e){err(e);return;}
+   toast('Fiche conservée. Vérifiez les envois en attente pour la confirmation Microsoft 365.');
+  }
+ };
+}
+async function importCurrentSheet(uploaded=null){
+ await importSheet(sheetContext(selected),uploaded);
+}
 async function editMeta(){const p=selected.id;if(metaConflict){const r=await journal.load(p,'fiche',null);await chooseRevision(p,'fiche',null,r,async(data,parents)=>{meta=data;metaParents=parents;metaConflict=false;editMeta();});return;}modal('Informations communes du chantier',`<p class="muted">Elles préremplissent les nouvelles attestations. Les attestations déjà enregistrées ne sont pas modifiées silencieusement.</p><form id="metaForm"><div class="formGrid">${formFields(meta)}</div><div class="actionRow"><button type="submit">Enregistrer la fiche</button><button type="button" class="secondary" id="historyMeta">Historique</button></div></form>`);
- $('metaForm').onsubmit=async e=>{e.preventDefault();try{meta=readFields(meta);meta.contactVerified=true;await queueSave(p,'fiche',null,meta,metaParents);$('modal').close();$('projectTitle').textContent=meta.name||selected.name;$('projectAddress').textContent=meta.adresse||'Adresse à compléter';$('projectChips').innerHTML=[meta.client,meta.devis?'Devis '+meta.devis:'',user.displayName].filter(Boolean).map(x=>`<span class="chip">${esc(x)}</span>`).join('');if(tab==='overview')overview();toast('Fiche conservée. Envoi au stockage commun en cours.');}catch(e){err(e);}};
+ $('metaForm').onsubmit=async e=>{e.preventDefault();try{meta=readFields(meta,$('metaForm'));meta.contactVerified=true;await queueSave(p,'fiche',null,meta,metaParents);$('modal').close();$('projectTitle').textContent=meta.name||selected.name;$('projectAddress').textContent=meta.adresse||'Adresse à compléter';$('projectChips').innerHTML=[meta.client,meta.devis?'Devis '+meta.devis:'',user.displayName].filter(Boolean).map(x=>`<span class="chip">${esc(x)}</span>`).join('');if(tab==='overview')overview();toast('Fiche conservée. Envoi au stockage commun en cours.');}catch(e){err(e);}};
  bind('historyMeta',async()=>{const r=await journal.load(p,'fiche',null);await chooseRevision(p,'fiche',null,r,async(data,parents)=>{meta=data;metaParents=parents;editMeta();},true);});
 }
 bind('newProject',()=>{
  if(!catalog.categories.length){modal('Rubriques absentes','<p>Créez dans la bibliothèque les rubriques « 01 - A PREPARER », « 02 - EN COURS », « 03 - A CONTROLER », « 04 - TERMINES » et « 99 - ARCHIVES », ou utilisez le bouton ci-dessous.</p><button id="initCategories">Créer les cinq rubriques</button>');bind('initCategories',async()=>{for(const[c,l]of CATEGORIES)await g.folder('root',`${c} - ${l.toUpperCase()}`);$('modal').close();await refresh();});return;}
- modal('Créer un chantier',`<form id="newForm"><div class="formGrid">${formFields({name:'',responsable:user.displayName})}<div class="wide"><label>Rubrique</label><select id="newCat">${catalog.categories.map(c=>`<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('')}</select></div></div><div class="actionRow"><button type="submit">Créer le chantier partagé</button></div></form>`);
- $('newForm').onsubmit=async e=>{e.preventDefault();const b=e.submitter;b.disabled=true;try{const m=readFields({tasks:[],observations:[],contactVerified:true});if(!m.name)throw Error('Saisissez le nom du chantier.');const folderName=safeName((m.devis?m.devis+' - ':'')+m.name);if(await g.named($('newCat').value,folderName))throw Error('Ce chantier existe déjà dans cette rubrique. Ouvrez son dossier, sans en créer une copie.');const folder=await g.folder($('newCat').value,folderName);await queueSave(folder.id,'fiche',null,m,[]);await flush();await refresh();$('modal').close();await openProject(folder.id);}catch(e){err(e);}finally{b.disabled=false;}};
+ newProject(sheetContext());
 });
 async function createProjectFromVisit(v){
  if(!catalog.categories.length)throw Error('Les rubriques chantier sont absentes.');
@@ -478,7 +502,7 @@ async function createProjectFromVisit(v){
  const folderName=safeName(`${devis} - ${label}`);if(await g.named(cat.id,folderName))throw Error('Ce chantier existe déjà.');
  const folder=await g.folder(cat.id,folderName);
  const client=opsUI?.clientById(v.clientId),site=opsUI?.siteById(client,v.siteId);
- const m={...metaDefaults({name:folderName}),name:folderName,client:v.clientName||client?.name||'',devis,adresse:v.siteAddress||site?.address||'',contact:site?.contact||'',telephone:site?.phone||'',email:site?.email||'',responsable:user.displayName,chantier:v.request||v.type||'Travaux',notes:`Créé depuis ${v.number||'une visite'} · ${v.request||''}`,tasks:[],observations:[],contactVerified:true};
+ const m={...metaDefaults({name:folderName}),name:folderName,clientId:v.clientId||'',siteId:v.siteId||'',siteName:v.siteName||site?.name||'',client:v.clientName||client?.name||'',devis,adresse:v.siteAddress||site?.address||'',contact:site?.contact||'',telephone:site?.phone||'',email:site?.email||'',responsable:user.displayName,chantier:v.request||v.type||'Travaux',notes:`Créé depuis ${v.number||'une visite'} · ${v.request||''}`,tasks:[],observations:[],contactVerified:true};
  await queueSave(folder.id,'fiche',null,m,[]);await flush();await refresh();return folder;
 }
 // Immutable revision outbox: local acknowledgements are explicit; remote acknowledgement only after Graph success.
@@ -486,6 +510,7 @@ async function storedKeys(targetStore,prefix){return typeof targetStore.keys==='
 function draftKey(p,k,r){return `draft:${p}:${k}:${r||'fiche'}`;}
 function serializeLocal(write){return queueChain=queueChain.catch(()=>{}).then(write);}
 async function queueSave(projectId,kind,recordId,payload,parents,{deferRemote=false}={}){
+ if(kind==='fiche')previewMetaCache.delete(projectId);
  if(kind==='fiche'&&metaConflict&&selected?.id===projectId)throw Error('Vérifiez les versions concurrentes de la fiche avant de la modifier.');const key=draftKey(projectId,kind,recordId);const snapshot=clone(payload);
  const targetStore=store,session=kind==='attestations'&&live?.projectId===projectId&&live.recordId===recordId?live:null;
  await serializeLocal(async()=>{
@@ -610,7 +635,29 @@ async function documents(reset=true){
 }
 function uploadModal(dir){
  modal('Ajouter des documents',`<p>Destination : <strong>${esc(dir.name)}</strong></p><label>Catégorie de destination</label><select id="uploadDest"><option value="">Ce dossier</option><option>01_FEUILLE_CHANTIER</option><option>02_RAPPORT_CONTROLE</option><option>03_COMMANDES</option><option>06_PHOTOS</option></select><label style="margin-top:12px">Choisir un ou plusieurs fichiers</label><input id="uploadFiles" type="file" multiple accept=".pdf,.png,.jpg,.jpeg,.webp,.docx,.xlsx,.dwg,.zip,.opuschantier"><div id="uploadState" role="status"></div><button id="uploadGo" style="margin-top:16px">Envoyer au chantier</button><p class="muted" style="margin-top:12px">Une connexion est nécessaire pour un nouvel envoi. En cas de nom identique, l’ancien fichier est conservé et le nouveau renommé.</p>`);
- bind('uploadGo',async()=>{const files=[...$('uploadFiles').files];if(!files.length)throw Error('Sélectionnez un fichier.');$('uploadGo').disabled=true;try{const dest=$('uploadDest').value;const parent=dest?(await g.folder(selected.id,dest)).id:dir.id;for(const f of files){$('uploadState').textContent=f.name+' — envoi…';await g.upload(parent,safeName(f.name),f,p=>$('uploadState').textContent=f.name+' — '+p+' %');}$('modal').close();toast('Documents ajoutés au stockage partagé.');await documents(false);}finally{if($('uploadGo'))$('uploadGo').disabled=false;}});
+ const project=selected;
+ bind('uploadGo',async()=>{
+  const files=[...$('uploadFiles').files];
+  if(!files.length)throw Error('Sélectionnez un fichier.');
+  if(selected?.id!==project.id)throw Error('Rouvrez le chantier concerné.');
+  const button=$('uploadGo'),state=$('uploadState'),dest=$('uploadDest').value;
+  const sheets=[],isSheetDir=dest?inSheetFolder(dest):docStack.some(d=>inSheetFolder(d.name));
+  button.disabled=true;
+  try{
+   const parent=dest?(await g.folder(project.id,dest)).id:dir.id;
+   for(const f of files){
+    state.textContent=f.name+' — envoi…';
+    const item=await g.upload(parent,safeName(f.name),f,p=>state.textContent=f.name+' — '+p+' %');
+    if(isAdmin()&&sheetDocument(f.name,isSheetDir)&&(isSheetDir||!dest&&dir.id===project.id)){
+     sheets.push({...item,blob:f});
+    }
+   }
+   if(selected?.id!==project.id||!button.isConnected||!$('modal').open)return;
+   $('modal').close();toast('Documents ajoutés au stockage partagé.');
+   if(sheets.length)await importCurrentSheet(sheets);
+   if(tab==='documents'&&selected?.id===project.id)await documents(false);
+  }finally{button.disabled=false;}
+ });
 }
 async function openDocument(item){const cacheKey='file:'+item.id+':'+(item.eTag||'');let b;
  try{b=await g.bytes(item.id);if(b.size<25*1024*1024)await store.set(cacheKey,b);}catch(e){b=await store.get(cacheKey);if(!b)throw e;}
@@ -659,7 +706,7 @@ async function attestations(){
 async function deleteAttestation(id){const a=attRecords.find(x=>x.id===id);if(!a)return;const label=a.ref||id;if((await store.all('pdfoutbox:')).some(({value:p})=>p.projectId===selected.id&&p.recordId===id))throw Error('Un PDF de cette attestation attend encore son envoi. Téléchargez-le et réessayez l’envoi avant de supprimer la fiche.');if(!confirm(`Supprimer définitivement l’attestation « ${label} » ?\n\nLe brouillon local, les versions enregistrées et les PDF générés portant cette référence seront supprimés. Les photos partagées avec d’autres attestations sont conservées.`))return;
  const key=draftKey(selected.id,'attestations',id);if(a.remote){if(!navigator.onLine&&!DEMO)throw Error('Reconnectez la tablette pour supprimer une attestation déjà enregistrée au chantier.');const dir=await journal.directory(selected.id,'attestations',id);if(dir)await g.deleteItem(dir.id);const pdfDir=await g.named(selected.id,'05_PDF_GENERES');if(pdfDir){const prefix=safeName(label)+'_';for(const f of await g.children(pdfDir.id)){if(f.file&&(f.name===safeName(label)+'.pdf'||f.name.startsWith(prefix)))await g.deleteItem(f.id);}}}
  await store.remove(key);await store.remove('att:'+selected.id+':'+id);await updatePending();toast('Attestation supprimée.');await attestations();}
-function blankHeader(m,ref){const p=meta;return {reference:ref,technicien:user.displayName,client:p.client||'',adresse:p.adresse||'',operation:p.chantier||p.name,site:p.name,chantier:p.name,installation:p.name,ordre:p.devis?'Devis n° '+p.devis:'',contact:p.contact,telephone:p.telephone,email:p.email,sourceAuteur:p.controleur||'',sourceRef:p.rapportRef||''};}
+function blankHeader(m,ref){const p=meta;return {reference:ref,technicien:user.displayName,client:p.client||'',adresse:p.adresse||'',operation:p.chantier||p.name,site:p.siteName||p.name,chantier:p.name,installation:p.name,ordre:p.devis?'Devis n° '+p.devis:'',contact:p.contact,telephone:p.telephone,email:p.email,sourceAuteur:p.controleur||'',sourceRef:p.rapportRef||''};}
 async function openAttestation(id,key,override=null){
  if(!meta.client||!meta.adresse){toast('Complétez client et adresse dans la fiche pour bénéficier du préremplissage.');}
  const projectId=selected.id;let data,parents=[];
